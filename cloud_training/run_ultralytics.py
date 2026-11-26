@@ -21,10 +21,14 @@ from typing import Any
 import torch
 import yaml
 
+from src.config import get_output_root, get_project_data_root
 from src.evaluation.segmentation_downstream import ROW_COLUMNS, evaluate_downstream
 from src.evaluation.split_instance_counts import count_split_instances
 from src.training.checkpoint_promotion import expected_best_checkpoint_sha256
-from src.training.segmentation_experiments import materialize_source_balanced_dataset
+from src.training.segmentation_experiments import (
+    materialize_hard_negative_balanced_dataset,
+    materialize_source_balanced_dataset,
+)
 from src.training.segmentation_preflight import (
     EXPECTED_INITIAL_WEIGHTS_SHA256,
     verify_cloud_training_payload,
@@ -33,16 +37,22 @@ from src.training.segmentation_preflight import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def project_path(variable: str, default: str) -> Path:
-    value = Path(os.getenv(variable, default))
+def project_path(variable: str, default: str | Path) -> Path:
+    raw = os.getenv(variable, "").strip()
+    if not raw:
+        return default if isinstance(default, Path) else ROOT / default
+    value = Path(raw)
     return value if value.is_absolute() else ROOT / value
 
 
 DATASET = project_path(
     "LEAF_SEGMENTATION_DATASET",
-    "data/leaf_detection/detector_dataset",
+    get_project_data_root() / "leaf_detection" / "detector_dataset",
 )
-OUTPUTS = project_path("LEAF_SEGMENTATION_OUTPUT", "outputs/leaf_detection")
+OUTPUTS = project_path(
+    "LEAF_SEGMENTATION_OUTPUT",
+    get_output_root() / "leaf_detection",
+)
 CLOUD_DIR = project_path("CLOUD_TRAINING_DIR", "cloud_training")
 MODEL_NAME = os.getenv("SEGMENTATION_MODEL", "yolo26n-seg.pt")
 DEVICE = os.getenv("SEGMENTATION_DEVICE", "0")
@@ -632,6 +642,12 @@ def train_mode(mode: str, config_path: Path) -> None:
     }
     if sampling_profile == "source_balanced_corn":
         sampling_metadata = materialize_source_balanced_dataset(
+            DATASET,
+            OUTPUTS / "segmenter" / "experiment_inputs" / str(config["name"]),
+        )
+        config["data"] = str(sampling_metadata["dataset_yaml"])
+    elif sampling_profile == "hard_negative_balanced":
+        sampling_metadata = materialize_hard_negative_balanced_dataset(
             DATASET,
             OUTPUTS / "segmenter" / "experiment_inputs" / str(config["name"]),
         )
