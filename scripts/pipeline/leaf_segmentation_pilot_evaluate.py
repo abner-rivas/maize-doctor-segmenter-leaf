@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ultralytics import YOLO
 
-from src.config import PROJECT_ROOT
+from src.config import get_output_root, get_project_data_root
 
 
 def sha256(path: Path) -> str:
@@ -22,14 +22,16 @@ def sha256(path: Path) -> str:
 
 
 def main() -> None:
-    configured_output = Path(
-        os.getenv("LEAF_SEGMENTATION_OUTPUT", "outputs/leaf_detection")
-    )
-    output = (
-        configured_output
-        if configured_output.is_absolute()
-        else PROJECT_ROOT / configured_output
-    )
+    raw_output = os.getenv("LEAF_SEGMENTATION_OUTPUT", "").strip()
+    if raw_output:
+        configured_output = Path(raw_output)
+        output = (
+            configured_output
+            if configured_output.is_absolute()
+            else get_output_root().parent / configured_output
+        )
+    else:
+        output = get_output_root() / "leaf_detection"
     device = os.getenv("SEGMENTATION_DEVICE", "0")
     test_summary = output / "segmenter_evaluation" / "test_summary.json"
     if not test_summary.is_file() or json.loads(
@@ -41,7 +43,7 @@ def main() -> None:
     )
     if not checkpoint.is_file():
         raise SystemExit(f"Falta checkpoint: {checkpoint}")
-    pilot = PROJECT_ROOT / "data" / "leaf_detection" / "pilot" / "images"
+    pilot = get_project_data_root() / "leaf_detection" / "pilot" / "images"
     results = YOLO(str(checkpoint)).predict(
         source=[str(path) for path in sorted(pilot.iterdir()) if path.is_file()],
         imgsz=640,

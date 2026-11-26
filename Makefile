@@ -10,6 +10,7 @@ CONFIRM_SEGMENTATION_TRAINING ?=
 CONFIRM_SEGMENTATION_SMOKE_TRAINING ?=
 CONFIRM_PILOT_EVALUATION ?=
 CONFIRM_CLEAN_OUTPUTS ?=
+CONFIRM_EXPORT_TEST_EVALUATION ?=
 
 CLOUD_TRAINING_DIR ?= cloud_training
 LEAF_SEGMENTATION_DATASET ?= data/leaf_detection/detector_dataset
@@ -28,6 +29,9 @@ MODAL_SEGMENTATION_OUTPUTS_VOLUME ?= doctor-maiz-leaf-segmentation-outputs
 MODAL_SEGMENTATION_GPU ?= A10
 MODAL_SEGMENTATION_DOWNLOAD_DIR ?= outputs-remote-leaf-segmentation
 MODAL_SEGMENTATION_EXPERIMENT ?= d01_mosaic0_seed42
+EXPORT_FORMATS ?= onnx
+EXPORT_EVALUATE ?=
+EXPORT_EVAL_SPLIT ?= val
 HF_SEGMENTATION_DATASET_REPO ?= daiv05/corn-leaf-instance-segmentation
 HF_SEGMENTATION_STAGE_DIR ?=
 
@@ -46,12 +50,14 @@ HF_SEGMENTATION_STAGE_DIR ?=
 	leaf-segmentation-calibrate-quality-gate leaf-segmentation-calibrate-selection \
 	leaf-segmentation-hf-publish leaf-segmentation-hf-download \
 	leaf-segmentation-promote-checkpoint \
+	leaf-segmentation-export \
 	leaf-segmentation-modal-seed leaf-segmentation-modal-verify-dataset \
 	leaf-segmentation-modal-promote \
 	leaf-segmentation-modal-preflight leaf-segmentation-modal-smoke \
 	leaf-segmentation-modal-train leaf-segmentation-modal-resume \
 	leaf-segmentation-modal-experiment leaf-segmentation-modal-experiment-resume \
-	leaf-segmentation-modal-validate leaf-segmentation-modal-results \
+	leaf-segmentation-modal-validate leaf-segmentation-modal-export \
+	leaf-segmentation-modal-results \
 	leaf-segmentation-modal-checksums leaf-segmentation-modal-download \
 	install lint lint-fix fmt fmt-check check clean-outputs
 
@@ -121,12 +127,14 @@ help:
 		'  leaf-segmentation-modal-preflight        Validar entorno y GPU (A10)' \
 		'  leaf-segmentation-modal-promote          Promover best.pt al checkpoint servible' \
 		'  leaf-segmentation-modal-validate         Evaluar el checkpoint promovido sólo sobre test' \
+		'  leaf-segmentation-modal-export           Exportar checkpoint promovido a ONNX/TFLite en Modal' \
 		'  leaf-segmentation-modal-results          Inventario persistente' \
 		'  leaf-segmentation-modal-checksums        Hashes persistentes' \
 		'  leaf-segmentation-modal-download         Descargar resultados' \
 		'' \
 		'INFERENCIA:' \
 		'  leaf-segmentation-promote-checkpoint     Promover best.pt local al checkpoint servible' \
+		'  leaf-segmentation-export                 Exportar a ONNX/TFLite + paridad (EXPORT_FORMATS=onnx)' \
 		'' \
 		'ENTRENAMIENTO / CONFIRMACIÓN OBLIGATORIA:' \
 		'  leaf-segmentation-cloud-smoke   CONFIRM_SEGMENTATION_SMOKE_TRAINING=1' \
@@ -291,6 +299,15 @@ leaf-segmentation-hf-download:
 leaf-segmentation-promote-checkpoint:
 	$(PYTHON) scripts/pipeline/promote_leaf_segmentation_checkpoint.py
 
+leaf-segmentation-export:
+	$(if $(and $(filter 1,$(strip $(EXPORT_EVALUATE))),$(filter test,$(strip $(EXPORT_EVAL_SPLIT)))),$(if $(filter 1,$(strip $(CONFIRM_EXPORT_TEST_EVALUATION))),,$(error ERROR: evaluación del exportado sobre test no autorizada. Ejecute: CONFIRM_EXPORT_TEST_EVALUATION=1 make leaf-segmentation-export EXPORT_EVALUATE=1 EXPORT_EVAL_SPLIT=test)),)
+	$(PYTHON) -m scripts.pipeline.export_leaf_segmenter \
+		--formats "$(EXPORT_FORMATS)" \
+		--dataset-root "$(LEAF_SEGMENTATION_DATASET)" \
+		--export-root "$(LEAF_SEGMENTATION_OUTPUT)/exports" \
+		$(if $(filter 1,$(strip $(EXPORT_EVALUATE))),--evaluate --eval-split "$(EXPORT_EVAL_SPLIT)",) \
+		$(if $(filter 1,$(strip $(CONFIRM_EXPORT_TEST_EVALUATION))),--confirm-test true,)
+
 leaf-segmentation-modal-seed:
 	$(MODAL) run $(MODAL_SEGMENTATION_APP)::seed_dataset
 
@@ -341,6 +358,11 @@ leaf-segmentation-modal-validate:
 	$(REQUIRE_MODAL_SEGMENTATION_GPU)
 	DOCTOR_MAIZ_MODAL_GPU="$(MODAL_SEGMENTATION_GPU)" \
 		$(MODAL) run $(MODAL_SEGMENTATION_APP)::validate
+
+leaf-segmentation-modal-export:
+	$(REQUIRE_MODAL_SEGMENTATION_GPU)
+	DOCTOR_MAIZ_MODAL_GPU="$(MODAL_SEGMENTATION_GPU)" \
+		$(MODAL) run $(MODAL_SEGMENTATION_APP)::export --formats "$(EXPORT_FORMATS)"
 
 leaf-segmentation-modal-results:
 	$(MODAL) run $(MODAL_SEGMENTATION_APP)::results

@@ -21,6 +21,7 @@ dependencies = [
 dev      = ["ipykernel", "jupyterlab", "matplotlib", "seaborn", "pytest", "ruff", "pyright"]
 cloud    = ["modal>=0.64", "huggingface-hub>=0.30"]
 segmentation = ["torch>=2.2,<2.13", "ultralytics==8.4.104", "faster-coco-eval==1.7.2"]
+export   = ["onnx>=1.17", "onnxruntime>=1.20", "onnxslim>=0.1.71"]
 
 [build-system]
 requires = ["hatchling"]

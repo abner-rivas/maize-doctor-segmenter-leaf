@@ -452,6 +452,7 @@ class ModalTrainingContractTests(TestCase):
                 "resume_experiment",
                 "promote",
                 "validate",
+                "export",
                 "results",
                 "checksums",
                 "clean_outputs",
@@ -515,3 +516,17 @@ class ModalTrainingContractTests(TestCase):
         functions = _remote_functions()
         self.assertNotIn("test", functions)
         self.assertNotIn("pilot", functions)
+
+    def test_long_training_runs_enable_periodic_volume_commits(self) -> None:
+        run_source = _function_source("_run")
+        self.assertIn("outputs_volume.commit()", run_source)
+        self.assertIn("threading.Thread", run_source)
+        for operation in ("train", "experiment", "resume", "resume_experiment"):
+            self.assertIn("periodic_commit=True", _function_source(operation), operation)
+
+    def test_export_mounts_volumes_verifies_dataset_and_protects_test(self) -> None:
+        export_source = _function_source("export")
+        self.assertIn("require_split(eval_split, confirm_test=confirm_test", export_source)
+        self.assertIn("_reload_volumes()", export_source)
+        self.assertIn("_dataset_gate()", export_source)
+        self.assertIn("outputs_volume.commit()", export_source)

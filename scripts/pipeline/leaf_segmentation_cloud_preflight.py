@@ -15,7 +15,7 @@ from pathlib import Path
 
 import torch
 
-from src.config import PROJECT_ROOT
+from src.config import PROJECT_ROOT, get_output_root, get_project_data_root
 from src.training.segmentation_preflight import (
     EXPECTED_INITIAL_WEIGHTS_SHA256,
     validate_segmentation_dataset,
@@ -23,16 +23,22 @@ from src.training.segmentation_preflight import (
 )
 
 
-def project_path(variable: str, default: str) -> Path:
-    value = Path(os.getenv(variable, default))
+def project_path(variable: str, default: str | Path) -> Path:
+    raw = os.getenv(variable, "").strip()
+    if not raw:
+        return default if isinstance(default, Path) else PROJECT_ROOT / default
+    value = Path(raw)
     return value if value.is_absolute() else PROJECT_ROOT / value
 
 
-OUTPUT_ROOT = project_path("LEAF_SEGMENTATION_OUTPUT", "outputs/leaf_detection")
+OUTPUT_ROOT = project_path(
+    "LEAF_SEGMENTATION_OUTPUT",
+    get_output_root() / "leaf_detection",
+)
 OUT = OUTPUT_ROOT / "cloud_preflight"
 DATASET = project_path(
     "LEAF_SEGMENTATION_DATASET",
-    "data/leaf_detection/detector_dataset",
+    get_project_data_root() / "leaf_detection" / "detector_dataset",
 )
 MODEL_NAME = os.getenv("SEGMENTATION_MODEL", "yolo26n-seg.pt")
 DEVICE = int(os.getenv("SEGMENTATION_DEVICE", "0").split(",", maxsplit=1)[0])

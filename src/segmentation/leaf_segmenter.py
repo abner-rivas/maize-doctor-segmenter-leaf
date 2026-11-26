@@ -263,7 +263,8 @@ class UltralyticsLeafSegmenter:
                 f"{runtime_version} != {self.expected_version}"
             )
         self._runtime_version = runtime_version
-        self._model = YOLO(str(self.checkpoint))
+        # task explícito: los exportados (.onnx/.tflite) no siempre lo infieren igual.
+        self._model = YOLO(str(self.checkpoint), task="segment")
         return self._model
 
     def segment(self, image: Image.Image) -> tuple[LeafInstance, ...]:

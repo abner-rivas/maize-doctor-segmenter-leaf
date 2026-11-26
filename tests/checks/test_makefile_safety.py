@@ -36,6 +36,7 @@ SEGMENTATION_TARGETS = {
     "leaf-segmentation-hf-publish",
     "leaf-segmentation-hf-download",
     "leaf-segmentation-promote-checkpoint",
+    "leaf-segmentation-export",
     "leaf-segmentation-modal-seed",
     "leaf-segmentation-modal-verify-dataset",
     "leaf-segmentation-modal-promote",
@@ -44,6 +45,7 @@ SEGMENTATION_TARGETS = {
     "leaf-segmentation-modal-train",
     "leaf-segmentation-modal-resume",
     "leaf-segmentation-modal-validate",
+    "leaf-segmentation-modal-export",
     "leaf-segmentation-modal-results",
     "leaf-segmentation-modal-checksums",
     "leaf-segmentation-modal-download",
@@ -312,3 +314,21 @@ class MakefileSafetyTests(TestCase):
         for target in SEGMENTATION_TARGETS:
             self.assertIn(target, phony_block)
         self.assertNotIn("/home/", source)
+
+    def test_export_blocks_test_split_without_confirmation(self) -> None:
+        blocked = self._dry_run(
+            "leaf-segmentation-export",
+            "EXPORT_EVALUATE=1",
+            "EXPORT_EVAL_SPLIT=test",
+        )
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("CONFIRM_EXPORT_TEST_EVALUATION=1", blocked.stderr)
+
+        allowed = self._dry_run(
+            "leaf-segmentation-export",
+            "EXPORT_EVALUATE=1",
+            "EXPORT_EVAL_SPLIT=test",
+            "CONFIRM_EXPORT_TEST_EVALUATION=1",
+        )
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertIn("--confirm-test true", allowed.stdout)
