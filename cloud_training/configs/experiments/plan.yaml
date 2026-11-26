@@ -20,6 +20,8 @@ profiles:
   - {id: D-04, config: d04_yolo26s_seed42.yaml, status: verified_weights_and_smoke_required}
   - {id: D-05, config: d05_scratch_seed42.yaml, status: ready}
   - {id: D-06, config: d06_copy_paste_seed42.yaml, status: ready}
+  - {id: D-07, config: d07_leaf_aug_hardneg_seed42.yaml, status: ready}
+  - {id: D-08, config: d08_finemask_ratio2_seed42.yaml, status: ready}
 multi_seed_confirmation:
   existing_seed: 42
   additional_configs: [e01_baseline_seed7.yaml, e01_baseline_seed1337.yaml]

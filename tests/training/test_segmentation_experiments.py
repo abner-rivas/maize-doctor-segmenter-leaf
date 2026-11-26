@@ -65,9 +65,24 @@ def test_all_experiment_profiles_are_unique_and_keep_test_out_of_training() -> N
         for path in sorted(directory.glob("*.yaml"))
         if path.name != "plan.yaml"
     ]
-    assert len(configs) == 9
+    assert len(configs) == 11
     assert len({config["name"] for config in configs}) == len(configs)
     assert all(config["task"] == "segment" for config in configs)
     assert all(config["deterministic"] is True for config in configs)
     assert {config["seed"] for config in configs} <= {7, 42, 1337}
     assert all("/test" not in str(config["data"]) for config in configs)
+
+
+def test_d07_and_d08_profiles_declare_hardneg_and_augmentation_params() -> None:
+    directory = PROJECT_ROOT / "cloud_training" / "configs" / "experiments"
+    by_name = {
+        path.stem: yaml.safe_load(path.read_text(encoding="utf-8"))
+        for path in sorted(directory.glob("*.yaml"))
+        if path.name != "plan.yaml"
+    }
+    for name in ("d07_leaf_aug_hardneg_seed42", "d08_finemask_ratio2_seed42"):
+        cfg = by_name[name]
+        assert cfg["sampling_profile"] == "hard_negative_balanced"
+        assert cfg["degrees"] > 0
+        assert cfg["flipud"] == 0.5
+        assert cfg["close_mosaic"] == 15

@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
@@ -82,6 +83,9 @@ IMAGE_PYTHON_PACKAGES = (
     "matplotlib==3.10.3",
     "numpy==1.26.4",
     "nvidia-ml-py==12.575.51",
+    "onnx==1.17.0",
+    "onnxruntime==1.21.0",
+    "onnxslim==0.1.71",
     "opencv-python==4.11.0.86",
     "pandas==2.3.1",
     "pillow==11.2.1",
@@ -126,6 +130,8 @@ TRAINABLE_EXPERIMENTS = {
     "d03_source_balanced_seed42": "d03_source_balanced_seed42.yaml",
     "d05_scratch_seed42": "d05_scratch_seed42.yaml",
     "d06_copy_paste_seed42": "d06_copy_paste_seed42.yaml",
+    "d07_leaf_aug_hardneg_seed42": "d07_leaf_aug_hardneg_seed42.yaml",
+    "d08_finemask_ratio2_seed42": "d08_finemask_ratio2_seed42.yaml",
     "e01_baseline_seed7": "e01_baseline_seed7.yaml",
     "e01_baseline_seed1337": "e01_baseline_seed1337.yaml",
 }
@@ -292,15 +298,50 @@ def _modal_object_id(handle: object) -> str | None:
     return str(value) if value else None
 
 
+PERIODIC_COMMIT_INTERVAL_SECONDS = 300
+
+
 def _run(
     command: list[str],
     *,
     cwd: Path,
     environment: dict[str, str] | None = None,
+    periodic_commit: bool = False,
+    commit_interval: int = PERIODIC_COMMIT_INTERVAL_SECONDS,
 ) -> None:
-    """Ejecuta un comando registrando la línea exacta invocada."""
+    """Ejecuta un comando registrando la línea exacta invocada.
+
+    Con ``periodic_commit=True`` confirma ``outputs_volume`` periódicamente en segundo
+    plano para no perder checkpoints intermedios si Modal interrumpe una corrida larga.
+    """
     print(f"+ {shlex.join(command)}", flush=True)
-    subprocess.run(command, cwd=cwd, env=environment, check=True)
+    if not periodic_commit:
+        subprocess.run(command, cwd=cwd, env=environment, check=True)
+        return
+
+    process = subprocess.Popen(command, cwd=cwd, env=environment)
+    finished = threading.Event()
+
+    def _commit_loop() -> None:
+        while not finished.wait(commit_interval):
+            try:
+                outputs_volume.commit()
+                print(
+                    f"[*] Commit periódico de {OUTPUTS_VOLUME_NAME} completado",
+                    flush=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - se reporta sin abortar el job
+                print(f"[!] Commit periódico fallido: {exc}", flush=True)
+
+    worker = threading.Thread(target=_commit_loop, daemon=True)
+    worker.start()
+    try:
+        returncode = process.wait()
+    finally:
+        finished.set()
+        worker.join(timeout=10)
+    if returncode != 0:
+        raise subprocess.CalledProcessError(returncode, command)
 
 
 def _project_environment() -> dict[str, str]:
@@ -479,7 +520,11 @@ def _runtime_report(operation: str, *, require_gpu: bool) -> dict[str, Any]:
     return report
 
 
-def _make(target: str, *variables: str) -> None:
+def _make(
+    target: str,
+    *variables: str,
+    periodic_commit: bool = False,
+) -> None:
     """Invoca un target del Makefile del proyecto contra los montajes remotos."""
     command = [
         "make",
@@ -492,7 +537,12 @@ def _make(target: str, *variables: str) -> None:
         "SEGMENTATION_DEVICE=0",
         *variables,
     ]
-    _run(command, cwd=Path(REPO_ANCHOR), environment=_project_environment())
+    _run(
+        command,
+        cwd=Path(REPO_ANCHOR),
+        environment=_project_environment(),
+        periodic_commit=periodic_commit,
+    )
 
 
 def _verify_mounted_dataset() -> dict[str, Any]:
@@ -578,6 +628,7 @@ def _execute(
     *,
     require_gpu: bool,
     validate_final_config: bool = False,
+    periodic_commit: bool = False,
     variables: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Ejecuta un target con el dataset verificado y sincroniza los artefactos."""
@@ -589,7 +640,7 @@ def _execute(
         _require_final_training_config()
     try:
         runtime = _runtime_report(operation, require_gpu=require_gpu)
-        _make(target, *variables)
+        _make(target, *variables, periodic_commit=periodic_commit)
     finally:
         _persist_initial_weights()
         outputs_volume.commit()
@@ -826,6 +877,7 @@ def train(confirm: str = "false") -> dict[str, Any]:
         "leaf-segmentation-cloud-train",
         require_gpu=True,
         validate_final_config=True,
+        periodic_commit=True,
         variables=(
             "CONFIRM_SEGMENTATION_TRAINING=1",
             f"CONFIG={SEGMENTATION_OUTPUT_ROOT}/segmenter/configs/"
@@ -861,6 +913,7 @@ def experiment(profile: str, confirm: str = "false") -> dict[str, Any]:
         f"experiment:{profile}",
         "leaf-segmentation-cloud-train",
         require_gpu=True,
+        periodic_commit=True,
         variables=("CONFIRM_SEGMENTATION_TRAINING=1", f"CONFIG={config}"),
     )
     summary = _require_summary(
@@ -892,6 +945,7 @@ def resume(confirm: str = "false") -> dict[str, Any]:
         "resume",
         "leaf-segmentation-cloud-resume",
         require_gpu=True,
+        periodic_commit=True,
         variables=("CONFIRM_SEGMENTATION_TRAINING=1",),
     )
     manifest = _require_summary(
@@ -923,6 +977,7 @@ def resume_experiment(profile: str, confirm: str = "false") -> dict[str, Any]:
         f"resume_experiment:{profile}",
         "leaf-segmentation-cloud-resume",
         require_gpu=True,
+        periodic_commit=True,
         variables=(
             "CONFIRM_SEGMENTATION_TRAINING=1",
             f"ACTIVE_MANIFEST={active_manifest}",
@@ -1018,6 +1073,74 @@ def validate(force_rerun: str = "false") -> dict[str, Any]:
         )
     print(json.dumps(summary, indent=2, sort_keys=True), flush=True)
     return summary
+
+
+@app.function(
+    image=modal_image,
+    volumes=VOLUME_MOUNTS,
+    gpu=REQUESTED_GPU,
+    cpu=4.0,
+    memory=16384,
+    timeout=3600,
+)
+def export(
+    formats: str = "onnx",
+    half: bool = False,
+    int8: bool = False,
+    evaluate: bool = False,
+    eval_split: str = "val",
+    confirm_test: str = "false",
+    no_parity: bool = False,
+    parity_samples: int = 50,
+) -> dict[str, Any]:
+    """Exporta el checkpoint promovido a ONNX/TFLite y verifica paridad en Modal."""
+    from src.export.segmenter_export_eval import require_split
+
+    if evaluate:
+        require_split(eval_split, confirm_test=confirm_test == "true")
+    _reload_volumes()
+    _dataset_gate()
+    os.chdir(REPO_ANCHOR)
+    _runtime_report("export", require_gpu=True)
+
+    command = [
+        sys.executable,
+        "-m",
+        "scripts.pipeline.export_leaf_segmenter",
+        "--formats",
+        formats,
+        "--device",
+        "0",
+        "--parity-samples",
+        str(parity_samples),
+    ]
+    if half:
+        command.append("--half")
+    if int8:
+        command.append("--int8")
+    if no_parity:
+        command.append("--no-parity")
+    if evaluate:
+        command.extend(["--evaluate", "--eval-split", eval_split])
+        if eval_split == "test":
+            command.extend(["--confirm-test", confirm_test])
+
+    try:
+        _run(command, cwd=Path(REPO_ANCHOR), environment=_project_environment())
+    finally:
+        outputs_volume.commit()
+        print(f"Volume {OUTPUTS_VOLUME_NAME} sincronizado después de export", flush=True)
+
+    export_root = SEGMENTATION_OUTPUT_ROOT / "exports"
+    summaries = sorted(
+        export_root.glob("*/export_summary.json"),
+        key=lambda path: path.stat().st_mtime,
+    )
+    if not summaries:
+        raise RuntimeError(f"No se encontró export_summary.json en {export_root}")
+    payload = json.loads(summaries[-1].read_text(encoding="utf-8"))
+    print(json.dumps(payload, indent=2, sort_keys=True), flush=True)
+    return payload
 
 
 @app.function(

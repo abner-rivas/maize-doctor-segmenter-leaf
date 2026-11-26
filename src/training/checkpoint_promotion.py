@@ -96,6 +96,20 @@ def expected_best_checkpoint_sha256(output_root: Path) -> str:
     return FROZEN_BEST_CHECKPOINT_SHA256
 
 
+def extract_checkpoint_provenance_summary(checkpoint_path: Path) -> dict[str, Any] | None:
+    """Extrae el reporte de trazabilidad desde ``best.pt`` si es un checkpoint PyTorch válido.
+
+    @param {Path} checkpoint_path Ruta al checkpoint promovido.
+    @returns {dict[str, Any]|None} Reporte de entrenamiento o ``None`` si no es legible.
+    """
+    from src.training.run_report import inspect_checkpoint_report
+
+    try:
+        return inspect_checkpoint_report(checkpoint_path)
+    except Exception:
+        return None
+
+
 def promote_checkpoint(
     output_root: Path,
     *,
@@ -137,7 +151,7 @@ def promote_checkpoint(
             f"La copia promovida no coincide con el origen: {copied_digest} != {digest}"
         )
 
-    registry = {
+    registry: dict[str, Any] = {
         "schema_version": 1,
         "status": "promoted",
         "source": str(origin.resolve()),
@@ -147,6 +161,9 @@ def promote_checkpoint(
         "promoted_utc": datetime.now(timezone.utc).isoformat(),
         "replaces": previous.get("sha256") if previous else None,
     }
+    provenance = extract_checkpoint_provenance_summary(destination)
+    if provenance is not None:
+        registry["training_report"] = provenance
     registry_path(output_root).write_text(
         json.dumps(registry, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
         encoding="utf-8",
